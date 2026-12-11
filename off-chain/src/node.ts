@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
@@ -11,6 +12,7 @@ import {
 
 import { GiftCardContract } from "./contract.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
+import { TimedGiftCardContract } from "./timed.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
@@ -32,12 +34,13 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
 //     YaciProvider against its Blockfrost-compatible API; no API key is
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+//   • KOIOS_NETWORK set (preview | preprod) → Koios public API, no key.
+//   • Otherwise → Demeter's Blockfrost-compatible API, needs DEMETER_API_KEY.
+export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
+  | { kind: "koios"; network: Network }
   | { kind: "blockfrost"; url: string };
 
 export type GiftCardEnv = {
@@ -58,9 +61,10 @@ export type EnvResult =
  * already set in `process.env`.
  *
  * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preview).
+ * Connecting to Koios (KOIOS_NETWORK set): requires MNEMONIC, no API key.
+ * Connecting to Demeter (INDEXER_URL absent, KOIOS_NETWORK absent):
+ * requires DEMETER_API_KEY and MNEMONIC. CARDANO_NETWORK is optional
+ * (preview | preprod | mainnet; default preview).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
@@ -77,14 +81,21 @@ export function loadEnv(
   if (!(network in NETWORK_IDS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
+  // The connection seam: a local devnet (INDEXER_URL) wins over Koios,
+  // which wins over Demeter.
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
+  } else if ((process.env.KOIOS_NETWORK ?? "").trim()) {
+    const koiosNetwork = (process.env.KOIOS_NETWORK ?? "").trim() as Network;
+    if (!(koiosNetwork in NETWORK_IDS)) {
+      missing.push("KOIOS_NETWORK (one of preview|preprod)");
+    }
+    provider = { kind: "koios", network: koiosNetwork };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+    if (!apiKey) missing.push("DEMETER_API_KEY (or set KOIOS_NETWORK, or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
       url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
@@ -113,6 +124,10 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
+  }
+  if (config.kind === "koios") {
+    // Koios public API needs no key: `new KoiosProvider("preprod")`.
+    return new KoiosProvider(config.network);
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
@@ -219,6 +234,35 @@ export async function createGiftCardContractFromEnv(options: {
 
   const settings = new ProtocolSettings({ provider, wallet, network, deployment });
   const contract = new GiftCardContract({
+    provider,
+    network,
+    wallet,
+    settings: settings.ref,
+  });
+
+  return { contract, settings, wallet, provider };
+}
+
+/**
+ * Wire up the provider, the wallet, the Settings instance in `deployment`,
+ * and a TimedGiftCardContract gated by it. Mirrors
+ * `createGiftCardContractFromEnv` for the timed flow.
+ */
+export async function createTimedGiftCardContractFromEnv(options: {
+  env: GiftCardEnv;
+  deployment: SettingsDeployment;
+}): Promise<{
+  contract: TimedGiftCardContract;
+  settings: ProtocolSettings;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+}> {
+  const { env, deployment } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
+  const contract = new TimedGiftCardContract({
     provider,
     network,
     wallet,

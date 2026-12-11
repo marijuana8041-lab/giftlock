@@ -1,0 +1,28 @@
+# Frontend component (Vite + React + MeshJS) — GiftLock dApp
+# Part of giftlock
+#
+# Runs against preprod by default, through the Koios public API (no key).
+# A browser wallet (Lace, Eternl, …) signs the transactions.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Typecheck and build the production bundle into dist/.
+build: _install
+    @npm run --silent build
+
+# Typecheck only.
+test: _install
+    @npm run --silent typecheck
+
+# Start the dev server (http://localhost:5173). Reads .env for the Settings
+# instance; see .env.example. Requires a preprod wallet in the browser.
+dev: _install
+    npm run dev
+
+# Preview the production build.
+preview: _install
+    npm run preview
+
+clean:
+    @rm -rf node_modules dist

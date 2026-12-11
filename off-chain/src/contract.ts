@@ -176,10 +176,10 @@ export type GiftCardContractInput = {
 };
 
 export class GiftCardContract {
-  private readonly provider: GiftCardProvider;
-  private readonly wallet: TxWallet;
-  private readonly settings: SettingsRef;
-  private readonly builder: TxBuilder;
+  protected readonly provider: GiftCardProvider;
+  protected readonly wallet: TxWallet;
+  protected readonly settings: SettingsRef;
+  protected readonly builder: TxBuilder;
   private readonly giftCardCompiledCode: string;
   private readonly redeemCompiledCode: string;
 
@@ -197,7 +197,7 @@ export class GiftCardContract {
   }
 
   /** Apply the (token name, seed UTxO) parameters to the one-shot mint policy. */
-  private giftCardCbor(
+  protected giftCardCbor(
     tokenNameHex: string,
     utxoTxHash: string,
     utxoTxId: number,

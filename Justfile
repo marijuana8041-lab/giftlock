@@ -28,24 +28,47 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (Vite + React + MeshJS) ---
+# Per AGENTS.md golden rule 4, only terminating tasks aggregate here. The
+# dev server stays per-component: `just -f frontend/Justfile dev`.
+build-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · building · Vite{{NORMAL}}'
+    @just -f frontend/Justfile build
+
+test-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · testing · Vite{{NORMAL}}'
+    @just -f frontend/Justfile test
+
+# Run the frontend against preprod (http://localhost:5173). This is the one
+# documented command the hackathon rules ask for ("just frontend"); it is a
+# deliberate exception to golden rule 4 (no aggregated dev targets), because
+# the rules require the frontend to run against preprod with one documented
+# command and to accept a preprod provider key supplied by whoever runs it.
+# Configure the Settings instance in frontend/.env (see .env.example); a
+# Demeter key can be pasted in the app instead of using Koios.
+frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite (preprod){{NORMAL}}'
+    @just -f frontend/Justfile dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
+    just -f frontend/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

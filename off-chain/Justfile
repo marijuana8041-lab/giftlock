@@ -56,5 +56,19 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# Create a timed gift card (GiftLock): mint a token and lock <lovelace> at the
+# timed_redeem script address. <recipient> is a bech32 address or a payment
+# key hash; <deadline> is an ISO date, e.g. 2026-12-20T00:00:00Z.
+create-timed token lovelace recipient deadline: _install
+    npx tsx src/cli.ts create-timed {{token}} {{lovelace}} {{recipient}} {{deadline}}
+
+# Redeem a timed gift card as the recipient, before its deadline.
+redeem-timed txhash: _install
+    npx tsx src/cli.ts redeem-timed {{txhash}}
+
+# Reclaim a timed gift card as the giver, after its deadline.
+reclaim-timed txhash: _install
+    npx tsx src/cli.ts reclaim-timed {{txhash}}
+
 clean:
     @rm -rf node_modules dist

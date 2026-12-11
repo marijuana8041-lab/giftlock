@@ -1,6 +1,7 @@
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
 import {
   createGiftCardContractFromEnv,
+  createTimedGiftCardContractFromEnv,
   createWalletFromEnv,
   DEPLOYMENT_FILE,
   type GiftCardEnv,
@@ -13,6 +14,7 @@ import {
   waitUntil,
 } from "./node.js";
 import { launchSettings } from "./settings.js";
+import { keyHashOfAddressOrHash } from "./timed.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -201,6 +203,84 @@ async function redeem(createTxHash: string): Promise<void> {
   console.log(`  tx: ${txHash}`);
 }
 
+async function connectTimed() {
+  const env = requireEnv();
+  const deployment = loadDeployment();
+  if (deployment === null) {
+    throw new Error(
+      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
+        "npx tsx src/cli.ts settings-init",
+    );
+  }
+  return createTimedGiftCardContractFromEnv({ env, deployment });
+}
+
+async function createTimed(
+  tokenName: string,
+  lovelace: string,
+  recipient: string,
+  deadline: string,
+): Promise<void> {
+  const { contract, wallet, provider } = await connectTimed();
+
+  const address = await wallet.getChangeAddress();
+  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
+  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+
+  const recipientKeyHash = keyHashOfAddressOrHash(recipient);
+  const deadlineMs = Date.parse(deadline);
+  if (!Number.isFinite(deadlineMs)) {
+    throw new Error(`Cannot parse deadline as a date: ${deadline}`);
+  }
+
+  const built = await contract.createTimedGiftCard(
+    tokenName,
+    { lovelace: BigInt(lovelace) },
+    recipientKeyHash,
+    deadlineMs,
+  );
+  await built.sign(); // the wallet signs
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, address);
+
+  console.log(`Timed gift card "${tokenName}" created.`);
+  console.log(`  tx: ${txHash}`);
+  console.log(`  recipient: ${recipientKeyHash}`);
+  console.log(`  deadline: ${new Date(deadlineMs).toISOString()}`);
+  console.log("Redeem it (as the recipient, before the deadline) with:");
+  console.log(`  npx tsx src/cli.ts redeem-timed ${txHash}`);
+  console.log("Reclaim it (as the giver, after the deadline) with:");
+  console.log(`  npx tsx src/cli.ts reclaim-timed ${txHash}`);
+}
+
+async function spendTimed(createTxHash: string, action: "redeem" | "reclaim"): Promise<void> {
+  const { contract, provider, wallet } = await connectTimed();
+
+  const giftCardUtxo = await contract.getTimedGiftCardUtxo(createTxHash);
+  if (giftCardUtxo === undefined) {
+    throw new Error(
+      `No timed gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
+    );
+  }
+
+  const built =
+    action === "redeem"
+      ? await contract.redeemTimedGiftCard(giftCardUtxo)
+      : await contract.reclaimTimedGiftCard(giftCardUtxo);
+  await built.sign();
+  await built.submit();
+  const { txHash } = built;
+  await waitForTx(provider, txHash, await wallet.getChangeAddress());
+
+  console.log(
+    action === "redeem"
+      ? "Timed gift card redeemed; assets released to your wallet."
+      : "Timed gift card reclaimed; assets returned to your wallet.",
+  );
+  console.log(`  tx: ${txHash}`);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -235,10 +315,31 @@ async function main(): Promise<void> {
       }
       await redeem(args[0]!);
       break;
+    case "create-timed":
+      if (args.length < 4) {
+        throw new Error(
+          "usage: create-timed <tokenName> <lovelace> <recipientAddress|keyHash> <deadlineISO>",
+        );
+      }
+      await createTimed(args[0]!, args[1]!, args[2]!, args[3]!);
+      break;
+    case "redeem-timed":
+      if (args.length < 1) {
+        throw new Error("usage: redeem-timed <createTxHash>");
+      }
+      await spendTimed(args[0]!, "redeem");
+      break;
+    case "reclaim-timed":
+      if (args.length < 1) {
+        throw new Error("usage: reclaim-timed <createTxHash>");
+      }
+      await spendTimed(args[0]!, "reclaim");
+      break;
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem | " +
+          "create-timed | redeem-timed | reclaim-timed",
       );
   }
 }
